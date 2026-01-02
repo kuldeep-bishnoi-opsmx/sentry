@@ -22,6 +22,58 @@ from jwt import DecodeError
 __all__ = ["peek_claims", "decode", "encode", "authorization_header", "DecodeError"]
 
 
+# Fields that should not be included in JWT payloads as they may contain sensitive information
+SENSITIVE_PAYLOAD_FIELDS = {
+    "password",
+    "passwd", 
+    "private_key",
+    "privatekey",
+    "api_key",
+    "apikey",
+    "access_token",
+    "accesstoken",
+    "refresh_token",
+    "refreshtoken",
+    "client_secret",
+    "clientsecret", 
+    "webhook_secret",
+    "webhooksecret",
+    "signing_secret",
+    "signingsecret",
+    "shared_secret",
+    "sharedsecret",
+    "auth_token",
+    "authtoken",
+    "bearer_token",
+    "bearertoken",
+    "session_key",
+    "sessionkey",
+    "encryption_key",
+    "encryptionkey",
+}
+
+
+def _validate_payload_security(payload: Any) -> None:
+    """Validate that the payload does not contain sensitive information.
+    
+    Raises a ValueError if potentially sensitive fields are detected in the payload.
+    This helps prevent accidental exposure of sensitive data in JWT tokens.
+    """
+    if not isinstance(payload, dict):
+        return
+    
+    # Check for sensitive field names (case-insensitive)
+    payload_keys = {key.lower() for key in payload.keys() if isinstance(key, str)}
+    sensitive_found = payload_keys.intersection(SENSITIVE_PAYLOAD_FIELDS)
+    
+    if sensitive_found:
+        raise ValueError(
+            f"Sensitive fields detected in JWT payload: {', '.join(sorted(sensitive_found))}. "
+            "JWT tokens are not encrypted and the payload can be decoded by anyone. "
+            "Remove sensitive data from the payload or use a different authentication method."
+        )
+
+
 def peek_header(token: str) -> Any:
     """Returns the headers in the JWT token without validation.
 
@@ -89,8 +141,13 @@ def encode(
     *,  # Force passing optional arguments by keyword
     algorithm: str = "HS256",
     headers: Any | None = None,
+    skip_sensitive_check: bool = False,
 ) -> str:
     """Encode a JWT token containing the provided payload/claims.
+
+    WARNING: Ensure that sensitive information is not exposed through JWT token payload.
+    JWT tokens are only signed, not encrypted, and the payload can be decoded by anyone.
+    Avoid including passwords, secrets, private keys, or other sensitive data in the payload.
 
     :param payload: The JSON payload to create a token for, not yet encoded to JSON.
     :param key: The key as bytes.  The exactly required shape of the bytes depends on the
@@ -100,11 +157,18 @@ def encode(
        signed payload and can be tampered with.  They can however help identify the key that
        needs to be used to verify the payload, as long as the payload contains enough
        information to also validate the key used was correct.
+    :param skip_sensitive_check: Set to True to skip validation for sensitive fields.
+       Only use this if you have verified that the payload contains no sensitive data.
     """
     # TODO: We do not currently have type-safety for keys suitable for decoding *and*
     # encoding vs those only suitable for decoding.
     if headers is None:
         headers = {}
+    
+    # Validate payload to ensure no sensitive information is exposed
+    if not skip_sensitive_check:
+        _validate_payload_security(payload)
+    
     # This type is checked in the tests so this is fine.
     return pyjwt.encode(payload, key, algorithm=algorithm, headers=headers)
 
